@@ -40,6 +40,7 @@ function neighbors(state) {
 
 export function solve(initialState, heuristicType) {
   const h = heuristicType === 'manhattan' ? manhattan : misplaced;
+  const hName = heuristicType === 'manhattan' ? 'Manhattan' : 'Misplaced';
   const start = Date.now();
 
   const open = [{ state: initialState, g: 0, f: h(initialState), parent: null }];
@@ -57,9 +58,26 @@ export function solve(initialState, heuristicType) {
 
     if (node.state.join(',') === GOAL.join(',')) {
       const path = [];
+      const logs = [];
       let cur = node;
-      while (cur) { path.unshift(cur.state); cur = cur.parent; }
-      return { path, nodesExpanded, timeTaken: Date.now() - start };
+      while (cur) {
+        path.unshift(cur.state);
+        if (cur.parent) {
+          const movedTile = cur.state[cur.parent.state.indexOf(0)];
+          const hVal = h(cur.state);
+          logs.unshift({
+            step: 0,
+            tile: movedTile,
+            g: cur.g,
+            h: hVal,
+            f: cur.g + hVal,
+            hName,
+          });
+        }
+        cur = cur.parent;
+      }
+      logs.forEach((l, i) => { l.step = i + 1; });
+      return { path, logs, nodesExpanded, timeTaken: Date.now() - start };
     }
 
     for (const next of neighbors(node.state)) {
@@ -71,7 +89,7 @@ export function solve(initialState, heuristicType) {
     }
   }
 
-  return { path: [], nodesExpanded, timeTaken: Date.now() - start };
+  return { path: [], logs: [], nodesExpanded, timeTaken: Date.now() - start };
 }
 
 export function isSolvable(state) {

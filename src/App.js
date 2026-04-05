@@ -128,57 +128,131 @@ function InfoView({ onChoose }) {
 // ── Single Solve view ─────────────────────────────────────────────────────────
 
 function SolveView({ heuristic, onBack }) {
-  const [board, setBoard] = useState(shuffle());
-  const [running, setRunning] = useState(false);
-  const [stats, setStats] = useState(null);
-  // We use a simple state flag to cancel the animation
-  const [cancelled, setCancelled] = useState(false);
+  const [initialBoard, setInitialBoard] = useState(shuffle());
+  const [result, setResult] = useState(null);   // the full solved path + logs
+  const [stepIdx, setStepIdx] = useState(0);    // which step we are currently showing
+  const [playMode, setPlayMode] = useState(null); // null | 'auto' | 'manual'
+  const [paused, setPaused] = useState(false);   // only used in auto mode
+  const [done, setDone] = useState(false);
+
+  // Holds the timer ID so we can cancel it. Does NOT cause re-renders.
+  const timerRef = React.useRef(null);
+  // Points to the log panel DOM node so we can auto-scroll it.
+  const logRef = React.useRef(null);
 
   const name = heuristic === 'manhattan' ? 'Manhattan Distance' : 'Misplaced Tiles';
-  const desc = heuristic === 'manhattan'
-    ? "Measures how far each tile is from its goal position by counting the total horizontal + vertical steps needed."
-    : "Simply counts how many tiles are not in their correct position.";
 
-  async function runSolve() {
-    setCancelled(false);
-    setRunning(true);
-    setStats(null);
+  const board = result ? result.path[stepIdx] : initialBoard;
+  const currentLog = result && stepIdx > 0 ? result.logs[stepIdx - 1] : null;
+  const highlightedTile = currentLog ? currentLog.tile : null;
+  const totalSteps = result ? result.path.length - 1 : 0;
 
-    const result = solve(board, heuristic);
+  // Auto-advance timer — only runs when mode is 'auto' and not paused
+  React.useEffect(() => {
+    if (playMode !== 'auto') return;
+    if (paused) return;
+    if (done) return;
 
-    for (let i = 0; i < result.path.length; i++) {
-      // We read cancelled from a closure — see note below
-      setBoard(result.path[i]);
-      await new Promise(function(resolve) { setTimeout(resolve, 400); });
+    timerRef.current = setTimeout(() => {
+      if (stepIdx >= totalSteps) {
+        setDone(true);
+      } else {
+        setStepIdx(stepIdx + 1);
+      }
+    }, 1400);
+
+    // Cancel the timer if anything changes before it fires
+    return () => clearTimeout(timerRef.current);
+  }, [playMode, paused, done, stepIdx, totalSteps]);
+
+  // Auto-scroll the log panel to the bottom on every new step
+  React.useEffect(() => {
+    if (logRef.current) {
+      logRef.current.scrollTop = logRef.current.scrollHeight;
     }
+  }, [stepIdx]);
 
-    setStats({
-      nodes: result.nodesExpanded,
-      time: result.timeTaken,
-      steps: result.path.length - 1
-    });
-    setRunning(false);
+  // Called when user picks Auto Solve
+  function handleStartAuto() {
+    const res = solve(initialBoard, heuristic);
+    setResult(res);
+    setStepIdx(0);
+    setPlayMode('auto');
+    setPaused(false);
+    setDone(false);
+  }
+
+  // Called when user picks Step by Step
+  function handleStartManual() {
+    const res = solve(initialBoard, heuristic);
+    setResult(res);
+    setStepIdx(0);
+    setPlayMode('manual');
+    setPaused(false);
+    setDone(false);
+  }
+
+  function handlePause() {
+    clearTimeout(timerRef.current);
+    setPaused(true);
+  }
+
+  function handleResume() {
+    setPaused(false);
+  }
+
+  function handleNextStep() {
+    if (!result || stepIdx >= totalSteps) return;
+    if (stepIdx + 1 >= totalSteps) {
+      setStepIdx(stepIdx + 1);
+      setDone(true);
+    } else {
+      setStepIdx(stepIdx + 1);
+    }
   }
 
   function handleShuffle() {
-    setCancelled(true);
-    setRunning(false);
-    setBoard(shuffle());
-    setStats(null);
+    setInitialBoard(shuffle());
   }
 
   function handleReset() {
-    setCancelled(true);
-    setRunning(false);
-    setBoard(INITIAL);
-    setStats(null);
+    clearTimeout(timerRef.current);
+    setResult(null);
+    setStepIdx(0);
+    setPlayMode(null);
+    setPaused(false);
+    setDone(false);
   }
 
   function handleBack() {
-    setCancelled(true);
-    setRunning(false);
+    clearTimeout(timerRef.current);
     onBack();
   }
+
+  // Plain-English explanation of what A* just did at this step
+  function explain(log) {
+    if (!log) return null;
+
+    let hDesc;
+    if (heuristic === 'manhattan') {
+      hDesc = 'Manhattan distance = ' + log.h + ' (sum of how many squares each tile must travel to reach its goal position)';
+    } else {
+      const word = log.h !== 1 ? 's are' : ' is';
+      hDesc = 'Misplaced tiles = ' + log.h + ' (' + log.h + ' tile' + word + ' not yet in the correct position)';
+    }
+
+    const stepWord = log.g !== 1 ? 's' : '';
+
+    return {
+      move: 'Tile ' + log.tile + ' slides into the empty space.',
+      g: 'g(n) = ' + log.g + ' — we have taken ' + log.g + ' step' + stepWord + ' to get here.',
+      h: 'h(n) = ' + log.h + ' — ' + hDesc + '.',
+      f: 'f(n) = g + h = ' + log.g + ' + ' + log.h + ' = ' + log.f + ' — A* always picks the move with the lowest f score, so this was the best choice.',
+    };
+  }
+
+  // Only show logs up to the current step
+  const visibleLogs = result ? result.logs.slice(0, stepIdx) : [];
 
   return (
     <div className="view solve-view">
@@ -191,40 +265,141 @@ function SolveView({ heuristic, onBack }) {
         </span>
         <div>
           <h1>{name}</h1>
-          <p className="subtitle">{desc}</p>
+          <p className="subtitle">
+            {heuristic === 'manhattan'
+              ? 'For each tile, A* counts how many squares it must travel (horizontally + vertically) to reach its goal. The total is h(n).'
+              : 'A* counts how many tiles are sitting in the wrong position. That count is h(n).'}
+          </p>
         </div>
       </div>
 
-      <div className="controls">
-        <button onClick={handleShuffle} disabled={running}>Shuffle</button>
-        <button onClick={handleReset} disabled={running}>Reset</button>
-        <button className="primary-btn" onClick={runSolve} disabled={running}>
-          {running ? 'Solving…' : 'Solve'}
-        </button>
+      {/* ── IDLE: pick a mode ── */}
+      {playMode === null && (
+        <div className="mode-picker">
+          <div className="mode-picker-top">
+            <p className="mode-picker-label">How do you want to solve it?</p>
+            <button onClick={handleShuffle}>Shuffle</button>
+          </div>
+          <div className="mode-cards">
+            <div className="mode-card" onClick={handleStartAuto}>
+              <span className="mode-icon">&#9654;</span>
+              <strong>Auto Solve</strong>
+              <p>Watch the algorithm solve it automatically. You can pause at any time.</p>
+            </div>
+            <div className="mode-card" onClick={handleStartManual}>
+              <span className="mode-icon">&#8594;</span>
+              <strong>Step by Step</strong>
+              <p>Click "Next Step" yourself to go through each move one at a time.</p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── AUTO controls ── */}
+      {playMode === 'auto' && !done && (
+        <div className="controls">
+          {paused ? (
+            <button className="primary-btn" onClick={handleResume}>▶ Resume</button>
+          ) : (
+            <button onClick={handlePause}>⏸ Pause</button>
+          )}
+          <button onClick={handleReset}>↺ Reset</button>
+        </div>
+      )}
+
+      {/* ── MANUAL controls ── */}
+      {playMode === 'manual' && !done && (
+        <div className="controls">
+          <button
+            className="primary-btn"
+            onClick={handleNextStep}
+            disabled={stepIdx >= totalSteps}
+          >
+            Next Step →
+          </button>
+          <button onClick={handleReset}>↺ Reset</button>
+        </div>
+      )}
+
+      {/* ── DONE ── */}
+      {done && (
+        <div className="controls">
+          <span className="done-badge">✓ Solved!</span>
+          <button onClick={handleReset}>↺ Reset</button>
+        </div>
+      )}
+
+      {/* Split layout: board on the left, step log on the right */}
+      <div className="split-layout">
+        <div className="split-left">
+          <Board state={board} highlightedTile={highlightedTile} />
+        </div>
+        <div className="split-right">
+          <div className="log-header">What is A* doing?</div>
+          <div className="log-panel" ref={logRef}>
+
+            {/* Before solving starts, show a short explanation */}
+            {!result && (
+              <div className="log-empty-state">
+                <p className="log-empty-title">How A* works</p>
+                <p className="log-empty-body">A* keeps a list of board states to explore. At each step it picks the state with the lowest <strong>f(n) = g(n) + h(n)</strong> score — the state that looks cheapest to reach the goal from.</p>
+                <p className="log-empty-body">Pick a mode above to get started.</p>
+              </div>
+            )}
+
+            {/* One entry per step taken so far */}
+            {result && visibleLogs.map((log, idx) => {
+              const isActive = idx === stepIdx - 1;
+              const e = explain(log);
+              return (
+                <div key={idx} className={isActive ? 'log-entry log-active' : 'log-entry'}>
+                  <div className="log-entry-top">
+                    <span className="log-step">Step {log.step}</span>
+                  </div>
+                  {/* Active step: show full plain-English explanation */}
+                  {isActive && e && (
+                    <div className="log-explain">
+                      <p>{e.move}</p>
+                      <p>{e.g}</p>
+                      <p>{e.h}</p>
+                      <p className="log-explain-f">{e.f}</p>
+                    </div>
+                  )}
+                  {/* Past steps: just show the numbers */}
+                  {!isActive && (
+                    <div className="log-vals">
+                      <span>g={log.g}</span>
+                      <span>h={log.h}</span>
+                      <span className="log-f">f={log.f}</span>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
       </div>
 
-      <Board state={board} />
-
-      {stats && (
+      {/* Final stats shown when done */}
+      {done && result && (
         <div className="stats-section">
           <div className="stats-row">
             <div className="stat-card">
-              <span className="stat-val">{stats.steps}</span>
+              <span className="stat-val">{totalSteps}</span>
               <span className="stat-label">Solution Steps</span>
             </div>
             <div className="stat-card">
-              <span className="stat-val">{stats.nodes}</span>
+              <span className="stat-val">{result.nodesExpanded}</span>
               <span className="stat-label">Nodes Expanded</span>
             </div>
             <div className="stat-card">
-              <span className="stat-val">{stats.time}ms</span>
+              <span className="stat-val">{result.timeTaken}ms</span>
               <span className="stat-label">Time Taken</span>
             </div>
           </div>
           <p className="insight">
-            Both heuristics always find the <strong>same shortest path</strong> (A* is optimal).
-            The real difference is <strong>nodes expanded</strong> — Manhattan explores fewer
-            states because its estimate is more accurate.
+            A* always finds the <strong>shortest solution</strong>. The heuristic only affects
+            how many states it had to explore — Manhattan is more accurate so it explores fewer.
           </p>
         </div>
       )}
