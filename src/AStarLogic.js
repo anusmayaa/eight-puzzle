@@ -43,18 +43,21 @@ export function solve(initialState, heuristicType) {
   const hName = heuristicType === 'manhattan' ? 'Manhattan' : 'Misplaced';
   const start = Date.now();
 
-  const open = [{ state: initialState, g: 0, f: h(initialState), parent: null }];
+  const open = [{ state: initialState, g: 0, f: h(initialState), parent: null, nodesAtExpand: 0 }];
   const visited = new Set();
+  const bestG = new Map();
+  bestG.set(initialState.join(','), 0);
   let nodesExpanded = 0;
 
   while (open.length > 0) {
-    open.sort((a, b) => a.f - b.f);
+    open.sort((a, b) => a.f - b.f || b.g - a.g);
     const node = open.shift();
     const key = node.state.join(',');
 
     if (visited.has(key)) continue;
     visited.add(key);
     nodesExpanded++;
+    node.nodesAtExpand = nodesExpanded;
 
     if (node.state.join(',') === GOAL.join(',')) {
       const path = [];
@@ -63,7 +66,8 @@ export function solve(initialState, heuristicType) {
       while (cur) {
         path.unshift(cur.state);
         if (cur.parent) {
-          const movedTile = cur.state[cur.parent.state.indexOf(0)];
+          const blankInParent = cur.parent.state.indexOf(0);
+          const movedTile = cur.state[blankInParent];
           const hVal = h(cur.state);
           logs.unshift({
             step: 0,
@@ -72,6 +76,7 @@ export function solve(initialState, heuristicType) {
             h: hVal,
             f: cur.g + hVal,
             hName,
+            nodesAtStep: cur.nodesAtExpand,
           });
         }
         cur = cur.parent;
@@ -84,14 +89,16 @@ export function solve(initialState, heuristicType) {
       const nk = next.join(',');
       if (!visited.has(nk)) {
         const g = node.g + 1;
-        open.push({ state: next, g, f: g + h(next), parent: node });
+        if (!bestG.has(nk) || bestG.get(nk) > g) {
+          bestG.set(nk, g);
+          open.push({ state: next, g, f: g + h(next), parent: node, nodesAtExpand: 0 });
+        }
       }
     }
   }
 
   return { path: [], logs: [], nodesExpanded, timeTaken: Date.now() - start };
 }
-
 export function isSolvable(state) {
   let inv = 0;
   const tiles = state.filter(x => x !== 0);
